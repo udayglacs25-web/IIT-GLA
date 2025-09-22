@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IIT GLA {GD}</title>
+  <style>
+    :root{ --bg:#0f1724; --card:#0b1220; --accent:#3b82f6; --muted:#94a3b8; }
+    *{box-sizing:border-box;font-family:Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial}
+    body{margin:0;background:linear-gradient(180deg,#071022,#07182a);color:#e6eef6}
+    .app{max-width:1200px;margin:28px auto;padding:18px}
+    header{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+    h1{font-size:20px;margin:0}
+    .controls{margin-left:auto;display:flex;gap:8px}
+    button{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:white;cursor:pointer}
+    .secondary{background:transparent;border:1px solid rgba(255,255,255,0.06)}
+    .main{display:grid;grid-template-columns:1fr 320px;gap:12px}
+    .card{background:var(--card);border-radius:10px;padding:12px}
+    .small{font-size:13px;color:var(--muted)}
+    footer{margin-top:12px;display:flex;gap:8px;align-items:center}
+    @media (max-width:900px){.main{grid-template-columns:1fr} .sidebar{order:2}}
+
+    /* Video grid */
+    .stage{border-radius:12px;padding:12px;min-height:400px}
+    .video-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+    .participant{position:relative;border-radius:10px;background:#000;overflow:hidden;min-height:140px}
+    video{width:100%;height:100%;object-fit:cover;background:#0b1220;display:block}
+    .p-info{position:absolute;left:8px;bottom:8px;background:rgba(0,0,0,0.45);padding:6px 8px;border-radius:8px;font-size:13px}
+    .p-controls{position:absolute;right:8px;top:8px;display:flex;gap:6px}
+    .icon-btn{background:rgba(0,0,0,0.45);border:none;color:white;padding:6px;border-radius:6px;cursor:pointer}
+
+    /* Chat + participants + whiteboard */
+    .sidebar{display:flex;flex-direction:column;gap:12px}
+    .chat{height:180px;overflow:auto;padding:6px;border-radius:8px;background:rgba(255,255,255,0.02)}
+    .chat .msg{margin:6px 0;padding:8px;border-radius:8px;background:rgba(255,255,255,0.05)}
+    .chat-input{display:flex;gap:8px;margin-top:8px}
+    input[type=text]{flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+
+    /* Whiteboard */
+    #whiteboard {border:1px solid rgba(255,255,255,0.1);border-radius:32px;cursor:crosshair;background:#fff}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>IIT GLA GD</h1>
+      <div class="controls">
+        <button id="startBtn">Start Call</button>
+        <button id="shareBtn" class="secondary">Share Screen</button>
+        <button id="addBtn" class="secondary">Add Participant</button>
+        <button id="leaveBtn" class="secondary">Leave</button>
+      </div>
+    </header>
+
+    <div class="main">
+      <section class="stage card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+          <div class="small">Meeting: Demo Room</div>
+          <div class="small">Local time: <span id="time">--:--:--</span></div>
+        </div>
+
+        <div class="video-grid" id="grid"></div>
+
+        <footer>
+          <button id="muteBtn" class="icon-btn">🔈 Mute</button>
+          <button id="camBtn" class="icon-btn">📷 Stop Cam</button>
+          <button id="pinBtn" class="icon-btn">📌 Pin</button>
+          <div style="margin-left:auto" class="small">Frontend  Real multi-user needs server + WebRTC.</div>
+        </footer>
+      </section>
+
+      <aside class="sidebar">
+        <div class="card">
+          <div class="small" style="margin-bottom:8px">Participants</div>
+          <ul id="partsList" style="list-style:none;padding:0;margin:0;max-height:100px;overflow:auto"></ul>
+        </div>
+
+        <div class="card">
+          <div class="small">Chat (with Bot)</div>
+          <div class="chat" id="chat"></div>
+          <div class="chat-input">
+            <input type="text" id="chatInput" placeholder="Write a message...">
+            <button id="sendChat">Send</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <div class="small">Whiteboard</div>
+            <button id="clearBoard" class="secondary" style="padding:4px 8px;font-size:12px">Clear</button>
+          </div>
+          <canvas id="whiteboard" width: 50vw; height="500"></canvas>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    // --- Video/chat logic ---
+    const startBtn=document.getElementById('startBtn'),leaveBtn=document.getElementById('leaveBtn'),
+          shareBtn=document.getElementById('shareBtn'),addBtn=document.getElementById('addBtn'),
+          grid=document.getElementById('grid'),partsList=document.getElementById('partsList'),
+          muteBtn=document.getElementById('muteBtn'),camBtn=document.getElementById('camBtn'),
+          pinBtn=document.getElementById('pinBtn'),chat=document.getElementById('chat'),
+          chatInput=document.getElementById('chatInput'),sendChat=document.getElementById('sendChat'),
+          timeEl=document.getElementById('time');
+
+    let localStream=null,participants=[],muted=false,camOn=true;
+
+    function updateClock(){timeEl.textContent=new Date().toLocaleTimeString()} 
+    setInterval(updateClock,1000);updateClock();
+
+    function makeParticipant(name,stream){
+      const id='p_'+Math.random().toString(36).slice(2,9),
+            wrap=document.createElement('div');
+      wrap.className='participant';wrap.dataset.id=id;
+      const video=document.createElement('video');
+      video.autoplay=true;video.playsInline=true;video.muted=true;
+      if(stream)video.srcObject=stream;
+      const info=document.createElement('div');info.className='p-info';info.textContent=name;
+      const pcontrols=document.createElement('div');pcontrols.className='p-controls';
+      const removeBtn=document.createElement('button');removeBtn.className='icon-btn';removeBtn.textContent='✖';
+      removeBtn.onclick=()=>removeParticipant(id);pcontrols.appendChild(removeBtn);
+      wrap.appendChild(video);wrap.appendChild(info);wrap.appendChild(pcontrols);grid.appendChild(wrap);
+      const li=document.createElement('li');li.id='li_'+id;li.textContent=name;partsList.appendChild(li);
+      const p={id,name,videoEl:video,stream};participants.push(p);return p;
+    }
+    function removeParticipant(id){
+      const idx=participants.findIndex(p=>p.id===id);if(idx===-1)return;
+      const p=participants[idx];if(p.stream){try{p.stream.getTracks().forEach(t=>t.stop())}catch(e){}}
+      grid.querySelector('[data-id="'+id+'"]')?.remove();
+      document.getElementById('li_'+id)?.remove();
+      participants.splice(idx,1);
+    }
+    async function startLocal(){
+      if(localStream)return;
+      try{localStream=await navigator.mediaDevices.getUserMedia({video:true,audio:true});
+        makeParticipant('You (me)',localStream);updateButtons(true)}
+      catch(e){alert('Enable camera/mic. '+e.message)}
+    }
+    function updateButtons(called){startBtn.textContent=called?'In Call':'Start Call';startBtn.disabled=called}
+    startBtn.onclick=()=>startLocal();
+    leaveBtn.onclick=()=>{if(localStream){localStream.getTracks().forEach(t=>t.stop());localStream=null}
+      participants.slice().forEach(p=>removeParticipant(p.id));participants=[];updateButtons(false)};
+    addBtn.onclick=()=>{if(!localStream)return alert('Start call first');
+      const cloned=localStream.clone();makeParticipant('Guest '+participants.length,cloned)};
+    muteBtn.onclick=()=>{if(!localStream)return;muted=!muted;localStream.getAudioTracks().forEach(t=>t.enabled=!muted);
+      muteBtn.textContent=muted?'🔇 Muted':'🔈 Mute'};
+    camBtn.onclick=()=>{if(!localStream)return;camOn=!camOn;localStream.getVideoTracks().forEach(t=>t.enabled=camOn);
+      camBtn.textContent=camOn?'📷 Stop Cam':'📷 Start Cam'};
+    pinBtn.onclick=()=>{const first=grid.querySelector('.participant');if(!first)return;
+      grid.querySelectorAll('.participant').forEach(el=>el.style.gridColumn='');first.style.gridColumn='1 / -1'};
+    shareBtn.onclick=async()=>{if(!navigator.mediaDevices.getDisplayMedia)return alert('Not supported');
+      try{const s=await navigator.mediaDevices.getDisplayMedia({video:true});makeParticipant('Screen (You)',s);
+        s.getVideoTracks()[0].addEventListener('ended',()=>{const screenP=participants.find(p=>p.name.startsWith('Screen'));if(screenP)removeParticipant(screenP.id)})}
+      catch(e){console.log(e)}};
+
+    // --- Chat + Bot ---
+    function addChatMessage(sender,text){
+      const m=document.createElement('div');m.className='msg';m.textContent=sender+': '+text;
+      chat.appendChild(m);chat.scrollTop=chat.scrollHeight;
+    }
+    function botReply(userMsg){
+      userMsg=userMsg.toLowerCase();
+      let reply="I'm just a simple bot 🤖";
+      if(userMsg.includes('hello')||userMsg.includes('hi')) reply="I am here to HELP you";
+      else if(userMsg.includes('time')) reply="Current time is "+new Date().toLocaleTimeString();
+      else if(userMsg.includes('joke')) reply="😂 Why don’t skeletons fight each other? They don’t have the guts.";
+      else if(userMsg.includes('bye')) reply="Goodbye! Have a great day!";
+      else if(userMsg.includes('ind vs pak')) reply="INDIA win as always";
+      else if(userMsg.includes('which college is best')) reply="IIT GLA";
+      setTimeout(()=>addChatMessage("Bot",reply),600);
+    }
+    sendChat.onclick=()=>{
+      const txt=chatInput.value.trim();if(!txt)return;
+      addChatMessage("You",txt);chatInput.value="";
+      botReply(txt);
+    };
+    chatInput.onkeydown=e=>{if(e.key==='Enter')sendChat.click()};
+
+    // --- Whiteboard ---
+    const canvas=document.getElementById('whiteboard'),ctx=canvas.getContext('2d'),
+          clearBtn=document.getElementById('clearBoard');
+    ctx.strokeStyle='#000';ctx.lineWidth=2;let drawing=false;
+    canvas.addEventListener('mousedown',e=>{drawing=true;ctx.beginPath();ctx.moveTo(e.offsetX,e.offsetY)});
+    canvas.addEventListener('mousemove',e=>{if(!drawing)return;ctx.lineTo(e.offsetX,e.offsetY);ctx.stroke()});
+    canvas.addEventListener('mouseup',()=>drawing=false);
+    canvas.addEventListener('mouseleave',()=>drawing=false);
+    clearBtn.onclick=()=>ctx.clearRect(0,0,canvas.width,canvas.height);
+  </script>
+</body>
+</html>
